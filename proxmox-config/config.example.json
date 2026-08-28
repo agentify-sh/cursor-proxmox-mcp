@@ -2,17 +2,34 @@
     "proxmox": {
         "host": "your-proxmox-host-ip",
         "port": 8006,
-        "verify_ssl": false,
+        "verify_ssl": true,
+        "ca_cert_path": null,
         "service": "PVE"
     },
     "auth": {
-        "user": "username@pve",
-        "token_name": "your-token-name",
-        "token_value": "your-token-value"
+        "user": "mcp@pve",
+        "token_name": "cursor",
+        "token_value": "${PROXMOX_TOKEN_VALUE}"
     },
+    "auth_write": null,
+
     "logging": {
-        "level": "DEBUG",
+        "level": "INFO",
         "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-        "file": "proxmox_mcp.log"
+        "file": "logs/proxmox_mcp.log",
+        "verbose": false,
+        "tool_calls": true,
+        "console_level": "ERROR",
+        "quiet_libraries": true,
+        "http_debug": false
+    },
+    "ssh": {
+        "enabled": false,
+        "user": "root",
+        "port": 22,
+        "private_key_path": null,
+        "host_overrides": {},
+        "pct_path": "/usr/sbin/pct",
+        "timeout": 120
     }
 }

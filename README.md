@@ -1,647 +1,243 @@
-# cursor-proxmox-mcp - Proxmox MCP Server for Cursor with OpenAPI (optional)
+# cursor-proxmox-mcp
 
-![cursor-proxmox-mcp Screenshot](./scr.png)
+[![CI](https://github.com/hackmods/cursor-proxmox-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/hackmods/cursor-proxmox-mcp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/cursor-proxmox-mcp)](https://pypi.org/project/cursor-proxmox-mcp/)
+[![GHCR](https://img.shields.io/badge/GHCR-cursor--proxmox--mcp-blue)](https://github.com/hackmods/cursor-proxmox-mcp/pkgs/container/cursor-proxmox-mcp)
 
-Cursor focused Python-based Model Context Protocol (MCP) server for interacting with Proxmox virtualization platform with fixes and enhancements. 
+**Formal Cursor ↔ [Proxmox VE](https://www.proxmox.com/) MCP integration** — 212 tools covering QEMU VMs (incl. guest-agent network/file/guest-info/fsfreeze + `bootstrap_cloudinit_vm` / `provision_vm` + `qm_set_vm`), LXC (incl. `provision_lxc`, `bootstrap_docker_lxc`, crun Path B, DNS/SSH helpers, `deploy_node_app`), unified guest power, storage admin (incl. PBS plugin + status), cluster/tasks (incl. join), snapshots, backups, migration, HA, firewall, access control, replication, SDN write + apply, ACME order/renew, Ceph status/pools + gated OSD create/destroy, node network CRUD, console tickets/`get_console_connection`, and host reboot/shutdown. **v1.9.0** adds optional dual-credential elevated mode (`auth_write`, D31) + `provision_vm` + Cursor day-2 auto-approve docs.
 
-## 🆕 New Features and Improvements
+**Repo:** [hackmods/cursor-proxmox-mcp](https://github.com/hackmods/cursor-proxmox-mcp)
 
-## All Tests Pass
+Docs: [**Setup guide**](SETUP.md) · [Wiki](https://github.com/hackmods/cursor-proxmox-mcp/wiki) ([`docs/wiki/`](docs/wiki/)) · [Publishing](PUBLISHING.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [API coverage](docs/api-coverage.md) · [Changelog](CHANGELOG.md)
 
-- Previously tests would not complete so I fixed them up
+<!-- mcp-name: io.github.hackmods/cursor-proxmox-mcp -->
 
-# Continued Support
+## MCP tools
 
-- I need this to manage my own proxmox instances so I will continue to publish updates and changes as I see fit.
+Registered via `tools/register.py` (called from `ProxmoxMCPServer._setup_tools()`) — inventory locked by `tools/inventory.py` / `tests/expected_tools.py` (CI fails on drift).
 
-### Major enhancements compared to the original version:
+| Domain | Tools |
+|--------|--------|
+| **Nodes** | `get_nodes`, `get_node_status`, `list_node_networks` + create/update/delete + `reload_node_network`, `get_node_subscription`, `list_node_certificates`, `get_node_report`, `list_node_services`, `get_node_time`, `wake_node`, `reboot_node` / `shutdown_node` (`confirm=<node>`) |
+| **Cluster / tasks** | `get_cluster_status`, `get_next_vmid`, `get_task_status`, `list_tasks`, `wait_for_task`, `get_version`, `get_mcp_capabilities`, `get_cluster_resources`, `get_cluster_log`, `get_cluster_options`, `get_cluster_join_info`, `join_cluster` (`confirm=JOIN`) |
+| **QEMU** | lifecycle + config (ISO/cloud-init/net/onboot/tags/description; optional `wait=true`) + `get_vm_network` / `get_vm_guest_info` / `fsfreeze_vm` / `fsthaw_vm` / `push_to_vm` / `pull_from_vm` (guest agent) + `bootstrap_cloudinit_vm` / `provision_vm` (one-shot create or clone→CI→IP) + `qm_set_vm` + `get_vm_status`, `get_vm_rrd_data`, console tickets |
+| **LXC** | lifecycle + config + suspend/resume (CRIU warn) + `get_lxc_status` / `get_lxc_network` / `get_lxc_rrd_data` + VNC/SPICE/termproxy; `ssh_public_keys` / `docker_ready` / `nameserver` / `wait` / `onboot` / `description` / `tags` on create; `provision_lxc` (one-shot create→start→IP→SSH) / `bootstrap_docker_lxc` / `prepare_lxc_for_docker` (`docker_mode=auto|keyctl|crun`) / `configure_lxc_dns` / `configure_lxc_ssh` / `get_docker_lxc_status` / `pct_set_lxc` / `push_to_lxc` / `pull_from_lxc` / `deploy_static_nginx` / `deploy_node_app` via opt-in **host** SSH + `pct` ([setup](SETUP.md#ssh-for-lxc-exec-opt-in)); optional `get_containers(probes=true)` |
+| **Guest (unified)** | `start/stop/shutdown/reboot/delete_guest`, `get_guest_status`, `get_guest_pending`, `move_guest_disk`, `get_console_connection` (`guest_type`) |
+| **Snapshots / Backups** | snapshot CRUD/rollback; one-shot backup CRUD; scheduled `list/create/delete_backup_job` |
+| **Storage** | list, content, `list_os_templates`, `list_isos`, download-url, definition CRUD; PBS via `create_storage(type=pbs)` + `get_pbs_storage_status` |
+| **Migrate / HA** | `migrate_guest`; HA groups + resources CRUD |
+| **Firewall** | cluster + guest rules/options; aliases; IP sets + CIDR members; macros |
+| **Access** | users, groups, roles, ACL, tokens, `get_permissions`, `get_token_permissions` |
+| **Replication** | list/status/run/create/update/delete jobs |
+| **SDN** | zones/vnets/subnets CRUD + list controllers/ipams/dns + `apply_sdn` |
+| **ACME** | list + create account/plugin, delete plugin, `order_acme_certificate` / `renew_acme_certificate` |
+| **Ceph** | status, list pools/OSDs/MONs/MGRs, pool CRUD; gated OSD: `list_node_disks` → `propose_ceph_osd` → `create_ceph_osd`/`destroy_ceph_osd` (typed confirm; create defaults `dry_run=true`) |
+| **Pools** | list/get/create/update/delete |
 
-- ✨ **Complete VM Lifecycle Management**
-  - Brand new `create_vm` tool - Support for creating virtual machines with custom configurations
-  - New `delete_vm` tool - Safe VM deletion (with force deletion option)
-  - Enhanced intelligent storage type detection (LVM/file-based)
+### Suggested agent flow
 
-- 🔧 **Extended Power Management Features**
-  - `start_vm` - Start virtual machines
-  - `stop_vm` - Force stop virtual machines
-  - `shutdown_vm` - Graceful shutdown
-  - `reset_vm` - Restart virtual machines
+1. `get_next_vmid` → `list_os_templates` / `list_isos` → `list_node_networks`
+2. `provision_lxc` / `provision_vm` (preferred one-shot) or `create_lxc` / `create_vm` → `wait_for_task` → start
+3. `create_snapshot` before risky changes → `update_*_config` → `get_guest_pending` → reboot if needed
+4. `migrate_guest` / HA / firewall / access / replication as needed
 
-- 🐳 **New Container Support**
-  - `get_containers` - List all LXC containers and their status
-
-- 📊 **Enhanced Monitoring and Display**
-  - Improved storage pool status monitoring
-  - More detailed cluster health status checks
-  - Rich output formatting and themes
-
-- 🌐 **Complete OpenAPI Integration**
-  - 11 complete REST API endpoints
-  - Production-ready Docker deployment
-  - Perfect Open WebUI integration
-  - Natural language VM creation support
-
-- 🛡️ **Production-grade Security and Stability**
-  - Enhanced error handling mechanisms
-  - Comprehensive parameter validation
-  - Production-level logging
-  - Complete unit test coverage
-
-## Built With
-
-- [Cursor](https://cursor.com)
-- [Proxmoxer](https://github.com/proxmoxer/proxmoxer) - Python wrapper for Proxmox API
-- [MCP SDK](https://github.com/modelcontextprotocol/sdk) - Model Context Protocol SDK
-- [Pydantic](https://docs.pydantic.dev/) - Data validation using Python type annotations
-
-## Features
-
-- 🤖 Full integration with Cursor and Open WebUI
-- 🛠️ Built with the official MCP SDK
-- 🔒 Secure token-based authentication with Proxmox
-- 🖥️ Complete VM lifecycle management (create, start, stop, reset, shutdown, delete)
-- 💻 VM console command execution
-- 🐳 LXC container management support
-- 🗃️ Intelligent storage type detection (LVM/file-based)
-- 📝 Configurable logging system
-- ✅ Type-safe implementation with Pydantic
-- 🎨 Rich output formatting with customizable themes
-- 🌐 OpenAPI REST endpoints for integration
-- 📡 11 fully functional API endpoints
-
+**Guest type unknown?** Prefer unified tools (`start_guest`, `stop_guest`, `shutdown_guest`, `reboot_guest`, `delete_guest`, `get_guest_status`) with `guest_type=qemu|lxc`. Parallel `*_vm` / `*_lxc` names stay for existing prompts.
 
 ## Installation
 
 ### Prerequisites
-- UV package manager (recommended)
-- Python 3.10 or higher
-- Git
-- Access to a Proxmox server with API token credentials
 
-Before starting, ensure you have:
-- [ ] Proxmox server hostname or IP
-- [ ] Proxmox API token (see [API Token Setup](#proxmox-api-token-setup))
-- [ ] UV installed (`pip install uv`)
+- [uv](https://github.com/astral-sh/uv) (recommended) **or** Python 3.10+
+- Proxmox API token
 
-### Option 1: Quick Install (Recommended)
+### Path 1 — uvx (recommended)
 
-1. Clone and set up environment:
-   ```bash
-   # Clone repository
-   git clone https://github.com/agentify-sh/cursor-proxmox-mcp.git
-   cd ProxmoxMCP-Plus
+PyPI package name is **`cursor-proxmox-mcp`** (console scripts: `cursor-proxmox-mcp`, plus aliases `proxmox-mcp-server` / `proxmox-mcp`).
 
-   # Create and activate virtual environment
-   uv venv
+> **Note:** The unrelated PyPI project `proxmox-mcp-server` is a different codebase. Always install **`cursor-proxmox-mcp`**.
 
-   # or force 3.11 (for mcpo dependency)
-   python3.11 -m venv .venv
-
-   # then activate it 
-   source .venv/bin/activate  # Linux/macOS
-   # OR
-   .\.venv\Scripts\Activate.ps1  # Windows
-   ```
-
-2. Install dependencies:
-   ```bash
-   # Install with development dependencies
-   uv pip install -e ".[dev]"
-
-   #or via pip
-   pip install -e .
-   pip install pytest pytest-asyncio black mypy ruff types-requests
-   pip install mcpo #need python 3.11
-   ```
-
-3. Create configuration:
-   ```bash
-   # Create config directory and copy template
-   mkdir -p proxmox-config
-   cp proxmox-config/config.example.json proxmox-config/config.json
-   ```
-
-4. Edit `proxmox-config/config.json`:
-   ```json
-   {
-       "proxmox": {
-           "host": "PROXMOX_HOST",        # Required: Your Proxmox server address
-           "port": 8006,                  # Optional: Default is 8006
-           "verify_ssl": false,           # Optional: Set false for self-signed certs
-           "service": "PVE"               # Optional: Default is PVE
-       },
-       "auth": {
-           "user": "USER@pve",            # Required: Your Proxmox username
-           "token_name": "TOKEN_NAME",    # Required: API token ID
-           "token_value": "TOKEN_VALUE"   # Required: API token value
-       },
-       "logging": {
-           "level": "INFO",               # Optional: DEBUG for more detail
-           "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-           "file": "proxmox_mcp.log"      # Optional: Log to file
-       }
-   }
-   ```
-
-### Verifying Installation
-
-1. Check Python environment:
-   ```bash
-   python -c "import proxmox_mcp; print('Installation OK')"
-   ```
-
-2. Run the tests:
-   ```bash
-   pytest
-   ```
-
-3. Verify configuration:
-   ```bash
-   # Linux/macOS
-   PROXMOX_MCP_CONFIG="proxmox-config/config.json" python -m proxmox_mcp.server
-
-   # Windows (PowerShell)
-   $env:PROXMOX_MCP_CONFIG="proxmox-config\config.json"; python -m proxmox_mcp.server
-   ```
-
-## Configuration
-
-### Proxmox API Token Setup
-1. Log into your Proxmox web interface
-2. Navigate to Datacenter -> Permissions -> API Tokens
-3. Create a new API token:
-   - Select a user (e.g., root@pam)
-   - Enter a token ID (e.g., "mcp-token")
-   - Uncheck "Privilege Separation" if you want full access
-   - Save and copy both the token ID and secret
-
-## Running the Server
-
-### Development Mode
-For testing and development:
 ```bash
-# Activate virtual environment first
-source .venv/bin/activate  # Linux/macOS
-# OR
-.\.venv\Scripts\Activate.ps1  # Windows
+# Install uv if needed:  pip install uv   OR   winget install astral-sh.uv
 
-# Run the server
+# After PyPI publish (GitHub Release → publish.yml):
+uvx cursor-proxmox-mcp
+
+# From a local checkout (dev / before first publish):
+uvx --from . cursor-proxmox-mcp
+```
+
+Cursor MCP (published package — no checkout):
+
+```json
+{
+  "mcpServers": {
+    "proxmox": {
+      "command": "uvx",
+      "args": ["cursor-proxmox-mcp"],
+      "env": {
+        "PROXMOX_MCP_CONFIG": "C:/Users/YOU/proxmox-config/config.json"
+      }
+    }
+  }
+}
+```
+
+From a local checkout, use `"args": ["--from", "C:/Users/YOU/Projects/cursor-proxmox-mcp", "cursor-proxmox-mcp"]` instead.
+
+Why uvx: it resolves dependencies into an isolated ephemeral env so Cursor does not depend on a hand-managed venv/`PYTHONPATH`.
+
+### Path 2 — uv from source
+
+```bash
+git clone https://github.com/hackmods/cursor-proxmox-mcp.git
+cd cursor-proxmox-mcp
+uv venv
+# Windows: .\.venv\Scripts\Activate.ps1
+# Linux/macOS: source .venv/bin/activate
+uv pip install -e ".[dev]"
+cp proxmox-config/config.example.json proxmox-config/config.json
+# Edit host + token, then:
+uv run cursor-proxmox-mcp
+```
+
+### Path 3 — pip fallback
+
+```bash
+python -m venv .venv
+# activate venv
+pip install -e ".[dev]"
+# optional OpenAPI bridge: pip install -e ".[openapi]"
+$env:PROXMOX_MCP_CONFIG="proxmox-config\config.json"   # PowerShell
 python -m proxmox_mcp.server
 ```
 
-### OpenAPI Deployment (Production Ready)
-
-Deploy ProxmoxMCP Plus as standard OpenAPI REST endpoints for integration with Open WebUI and other applications.
-
-#### Quick OpenAPI Start
-```bash
-# Install mcpo (MCP-to-OpenAPI proxy)
-pip install mcpo
-
-# Start OpenAPI service on port 8811
-./start_openapi.sh
-```
-
-#### Docker Deployment
-```bash
-# Build and run with Docker
-docker build -t proxmox-mcp-api .
-docker run -d --name proxmox-mcp-api -p 8811:8811 \
-  -v $(pwd)/proxmox-config:/app/proxmox-config proxmox-mcp-api
-
-# Or use Docker Compose
-docker-compose up -d
-```
-
-#### Access OpenAPI Service
-Once deployed, access your service at:
-- **📖 API Documentation**: http://your-server:8811/docs
-- **🔧 OpenAPI Specification**: http://your-server:8811/openapi.json
-- **❤️ Health Check**: http://your-server:8811/health
-
-### Cline Desktop Integration
-
-For Cline users, add this configuration to your MCP settings file (typically at `~/.config/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json`):
+Cursor MCP (direct Python — use absolute paths):
 
 ```json
 {
-    "mcpServers": {
-        "ProxmoxMCP-Plus": {
-            "command": "/absolute/path/to/ProxmoxMCP-Plus/.venv/bin/python",
-            "args": ["-m", "proxmox_mcp.server"],
-            "cwd": "/absolute/path/to/ProxmoxMCP-Plus",
-            "env": {
-                "PYTHONPATH": "/absolute/path/to/ProxmoxMCP-Plus/src",
-                "PROXMOX_MCP_CONFIG": "/absolute/path/to/ProxmoxMCP-Plus/proxmox-config/config.json",
-                "PROXMOX_HOST": "your-proxmox-host",
-                "PROXMOX_USER": "username@pve",
-                "PROXMOX_TOKEN_NAME": "token-name",
-                "PROXMOX_TOKEN_VALUE": "token-value",
-                "PROXMOX_PORT": "8006",
-                "PROXMOX_VERIFY_SSL": "false",
-                "PROXMOX_SERVICE": "PVE",
-                "LOG_LEVEL": "DEBUG"
-            },
-            "disabled": false,
-            "autoApprove": []
-        }
+  "mcpServers": {
+    "proxmox": {
+      "command": "python",
+      "args": ["-m", "proxmox_mcp.server"],
+      "cwd": "C:/Users/YOU/Projects/cursor-proxmox-mcp",
+      "env": {
+        "PROXMOX_MCP_CONFIG": "C:/Users/YOU/Projects/cursor-proxmox-mcp/proxmox-config/config.json",
+        "PYTHONPATH": "C:/Users/YOU/Projects/cursor-proxmox-mcp/src"
+      }
     }
+  }
 }
 ```
 
-## Available Tools & API Endpoints
+Restart the **proxmox** MCP server in Cursor after pulling new tools. Manual launchers: `start.bat` (Windows) / `start.sh` (Unix) — prefer `uvx cursor-proxmox-mcp` in `mcp.json`.
 
-The server provides 11 comprehensive MCP tools and corresponding REST API endpoints:
+### Verify / local CI
 
-### VM Management Tools
-
-#### create_vm 
-Create a new virtual machine with specified resources.
-
-**Parameters:**
-- `node` (string, required): Name of the node
-- `vmid` (string, required): ID for the new VM
-- `name` (string, required): Name for the VM
-- `cpus` (integer, required): Number of CPU cores (1-32)
-- `memory` (integer, required): Memory in MB (512-131072)
-- `disk_size` (integer, required): Disk size in GB (5-1000)
-- `storage` (string, optional): Storage pool name
-- `ostype` (string, optional): OS type (default: l26)
-
-**API Endpoint:**
-```http
-POST /create_vm
-Content-Type: application/json
-
-{
-    "node": "pve",
-    "vmid": "200",
-    "name": "my-vm",
-    "cpus": 1,
-    "memory": 2048,
-    "disk_size": 10
-}
+```powershell
+.\scripts\ci-local.ps1
 ```
 
-**Example Response:**
-```
-🎉 VM 200 created successfully!
-
-📋 VM Configuration:
-  • Name: my-vm
-  • Node: pve
-  • VM ID: 200
-  • CPU Cores: 1
-  • Memory: 2048 MB (2.0 GB)
-  • Disk: 10 GB (local-lvm, raw format)
-  • Storage Type: lvmthin
-  • Network: virtio (bridge=vmbr0)
-  • QEMU Agent: Enabled
-
-🔧 Task ID: UPID:pve:001AB729:0442E853:682FF380:qmcreate:200:root@pam!mcp
+```bash
+./scripts/ci-local.sh
 ```
 
-#### VM Power Management 🆕
+Runs: editable install → entrypoint smoke → ruff → pytest → inventory floor (≥100 tools).
 
-**start_vm**: Start a virtual machine
-```http
-POST /start_vm
-{"node": "pve", "vmid": "200"}
-```
+### Troubleshooting
 
-**stop_vm**: Force stop a virtual machine
-```http
-POST /stop_vm
-{"node": "pve", "vmid": "200"}
-```
+| Symptom | Fix |
+|---------|-----|
+| `spawn uvx ENOENT` | Install uv (`pip install uv` or `winget install astral-sh.uv`), then restart Cursor |
+| `ModuleNotFoundError: proxmox_mcp` | Use uvx/`uv run`, or set `PYTHONPATH=.../src` for plain python |
+| `ModuleNotFoundError: mcp.server.fastmcp` | MCP SDK v2 dropped FastMCP — this server pins `mcp<2`. Reinstall from this checkout (`pip install -e ".[dev]"` / `uvx --from .`) so the cap applies |
+| `PROXMOX_MCP_CONFIG ... must be set` | Point env at `proxmox-config/config.json` (absolute path) |
+| Auth OK but empty data / odd 403 | Privilege Separation **Yes** without token ACL — see [SETUP.md](SETUP.md#privilege-separation-the-gotcha) |
+| 403 on HA / firewall / `keyctl` | Token needs elevated role; prefer scoped `mcp@pve` over `root@pam` when possible |
+| Tools missing in Cursor | Restart MCP server after git pull |
 
-**shutdown_vm**: Gracefully shutdown a virtual machine
-```http
-POST /shutdown_vm
-{"node": "pve", "vmid": "200"}
-```
+First-time cluster wiring (token, privsep, Cursor JSON, example prompts): **[SETUP.md](SETUP.md)**. LXC shell / runtime IP needs opt-in host SSH (`authorized_keys`, optional `host_overrides`, reload MCP): **[SETUP.md — SSH for LXC exec](SETUP.md#ssh-for-lxc-exec-opt-in)**.
 
-**reset_vm**: Reset (restart) a virtual machine
-```http
-POST /reset_vm
-{"node": "pve", "vmid": "200"}
-```
+## Configuration
 
-**delete_vm** 🆕: Completely delete a virtual machine
-```http
-POST /delete_vm
-{"node": "pve", "vmid": "200", "force": false}
-```
-
-### 🆕 Container Management Tools
-
-#### get_containers 🆕
-List all LXC containers across the cluster.
-
-**API Endpoint:** `POST /get_containers`
-
-**Example Response:**
-```
-🐳 Containers
-
-🐳 nginx-server (ID: 200)
-  • Status: RUNNING
-  • Node: pve
-  • CPU Cores: 2
-  • Memory: 1.5 GB / 2.0 GB (75.0%)
-```
-
-### Monitoring Tools
-
-#### get_nodes
-Lists all nodes in the Proxmox cluster.
-
-**API Endpoint:** `POST /get_nodes`
-
-**Example Response:**
-```
-🖥️ Proxmox Nodes
-
-🖥️ pve-compute-01
-  • Status: ONLINE
-  • Uptime: ⏳ 156d 12h
-  • CPU Cores: 64
-  • Memory: 186.5 GB / 512.0 GB (36.4%)
-```
-
-#### get_node_status
-Get detailed status of a specific node.
-
-**Parameters:**
-- `node` (string, required): Name of the node
-
-**API Endpoint:** `POST /get_node_status`
-
-#### get_vms
-List all VMs across the cluster.
-
-**API Endpoint:** `POST /get_vms`
-
-#### get_storage
-List available storage pools.
-
-**API Endpoint:** `POST /get_storage`
-
-#### get_cluster_status
-Get overall cluster status and health.
-
-**API Endpoint:** `POST /get_cluster_status`
-
-#### execute_vm_command
-Execute a command in a VM's console using QEMU Guest Agent.
-
-**Parameters:**
-- `node` (string, required): Name of the node where VM is running
-- `vmid` (string, required): ID of the VM
-- `command` (string, required): Command to execute
-
-**API Endpoint:** `POST /execute_vm_command`
-
-**Requirements:**
-- VM must be running
-- QEMU Guest Agent must be installed and running in the VM
-
-## Open WebUI Integration
-
-### Configure Open WebUI
-
-1. Access your Open WebUI instance
-2. Navigate to **Settings** → **Connections** → **OpenAPI**
-3. Add new API configuration:
+Example `proxmox-config/config.json`:
 
 ```json
 {
-  "name": "Proxmox MCP API Plus",
-  "base_url": "http://your-server:8811",
-  "api_key": "",
-  "description": "Enhanced Proxmox Virtualization Management API"
+  "proxmox": {
+    "host": "PROXMOX_HOST",
+    "port": 8006,
+    "verify_ssl": false,
+    "service": "PVE"
+  },
+  "auth": {
+    "user": "USER@pve",
+    "token_name": "TOKEN_NAME",
+    "token_value": "TOKEN_VALUE"
+  },
+  "logging": {
+    "level": "INFO",
+    "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    "file": "proxmox_mcp.log",
+    "verbose": false,
+    "tool_calls": true
+  }
 }
 ```
 
-### Natural Language VM Creation
+Tool invocations are audited to the log file as `tool_call name=… ok=… duration_ms=…` (secrets redacted). Set `verbose: true` or env `PROXMOX_MCP_VERBOSE=1` for richer diagnostics without urllib3 spam. Details: [`proxmox-config/README.md` — Logging](proxmox-config/README.md#logging).
 
-Users can now request VMs using natural language:
+Create the token in Proxmox UI: Datacenter → Permissions → API Tokens. See **[SETUP.md — API token & Privilege Separation](SETUP.md#1-create-a-proxmox-api-token)** for the full walkthrough.
 
-- **"Can you create a VM with 1 cpu core and 2 GB ram with 10GB of storage disk"**
-- **"Create a new VM for testing with minimal resources"**
-- **"I need a development server with 4 cores and 8GB RAM"**
+**Privilege Separation:** leave **Yes** (default) and grant ACLs to the **token** (`user@realm!tokenid`). Setting it to **No** makes the token inherit the user’s full permissions (common lab shortcut; larger blast radius if leaked). Grant roles matching the tools you use (`PVEAuditor`, `PVEVMAdmin`, `Datastore.*`, `Sys.Audit`/`Sys.Modify` for HA/firewall/access).
 
-The AI assistant will automatically call the appropriate APIs and provide detailed feedback.
+Prefer `"token_value": "${PROXMOX_TOKEN_VALUE}"` in config and set the env var in Cursor MCP config so secrets stay out of the JSON file.
 
-## Storage Type Support
+## Security
 
-### Intelligent Storage Detection
+This server can create/delete guests, change firewall/ACL, and run guest commands. Treat the API token like production infra credentials. Full policy: **[SECURITY.md](SECURITY.md)**.
 
-ProxmoxMCP Plus automatically detects storage types and selects appropriate disk formats:
+## Features
 
-#### LVM Storage (local-lvm, vm-storage)
-- ✅ Format: `raw`
-- ✅ High performance
-- ⚠️ No cloud-init image support
+- Token auth via proxmoxer (JSON config + optional `${ENV}` secret interpolation)
+- Structured `tool_call` audit logging (redacted) + `verbose` / env log overrides
+- Full guest lifecycle, snapshots, vzdump backups
+- Storage content + definition CRUD + URL download
+- Cluster HA, firewall (rules/aliases/ipsets), access/ACL/tokens
+- Replication jobs, SDN write + apply, ACME order/renew, Ceph status/pools, pools
+- Console **ticket mint** + `get_console_connection` (VNC/SPICE/termproxy) — no websocket proxy (D6)
+- PBS as PVE storage plugin (not full PBS product admin); node network CRUD + reload
+- uvx / uv / pip / Docker (GHCR) install paths; optional `.[openapi]` for mcpo
+- Local + GitHub CI (`ruff` + `pytest` + coverage + inventory + design invariants)
 
-#### File-based Storage (local, NFS, CIFS)
-- ✅ Format: `qcow2`
-- ✅ Cloud-init support
-- ✅ Flexible snapshot capabilities
+### Closed non-goals (not missing — D30)
 
-## Project Structure
-
-```
-ProxmoxMCP-Plus/
-├── 📁 src/                          # Source code
-│   └── proxmox_mcp/
-│       ├── server.py                # Main MCP server implementation
-│       ├── config/                  # Configuration handling
-│       ├── core/                    # Core functionality
-│       ├── formatting/              # Output formatting and themes
-│       ├── tools/                   # Tool implementations
-│       │   ├── vm.py               # VM management (create/power) 🆕
-│       │   ├── container.py        # Container management 🆕
-│       │   └── console/            # VM console operations
-│       └── utils/                   # Utilities (auth, logging)
-│
-├── 📁 tests/                       # Unit test suite
-├── 📁 test_scripts/                # Integration tests & demos
-│   ├── README.md                   # Test documentation
-│   ├── test_vm_power.py           # VM power management tests 🆕
-│   ├── test_vm_start.py           # VM startup tests
-│   ├── test_create_vm.py          # VM creation tests 🆕
-│   └── test_openapi.py            # OpenAPI service tests
-│
-├── 📁 proxmox-config/              # Configuration files
-│   └── config.json                # Server configuration
-│
-├── 📄 Configuration Files
-│   ├── pyproject.toml             # Project metadata
-│   ├── docker-compose.yml         # Docker orchestration
-│   ├── Dockerfile                 # Docker image definition
-│   └── requirements.in            # Dependencies
-│
-├── 📄 Scripts
-│   ├── start_server.sh            # MCP server launcher
-│   └── start_openapi.sh           # OpenAPI service launcher
-│
-└── 📄 Documentation
-    ├── README.md                  # This file
-    ├── VM_CREATION_GUIDE.md       # VM creation guide
-    ├── OPENAPI_DEPLOYMENT.md      # OpenAPI deployment
-    └── LICENSE                    # MIT License
-```
-
-## Testing
-
-### Run Unit Tests
-```bash
-pytest
-```
-
-### Run Integration Tests
-```bash
-cd test_scripts
-
-# Test VM power management
-python test_vm_power.py
-
-# Test VM creation
-python test_create_vm.py
-
-# Test OpenAPI service
-python test_openapi.py
-```
-
-### API Testing with curl
-```bash
-# Test node listing
-curl -X POST "http://your-server:8811/get_nodes" \
-  -H "Content-Type: application/json" \
-  -d "{}"
-
-# Test VM creation
-curl -X POST "http://your-server:8811/create_vm" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "node": "pve",
-    "vmid": "300",
-    "name": "test-vm",
-    "cpus": 1,
-    "memory": 2048,
-    "disk_size": 10
-  }'
-```
-
-## Production Security
-
-### API Key Authentication
-Set up secure API access:
-
-```bash
-export PROXMOX_API_KEY="your-secure-api-key"
-export PROXMOX_MCP_CONFIG="/app/proxmox-config/config.json"
-```
-
-### Nginx Reverse Proxy
-Example nginx configuration:
-
-```nginx
-server {
-    listen 80;
-    server_name your-domain.com;
-    
-    location / {
-        proxy_pass http://localhost:8811;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-    }
-}
-```
-
-## Troubleshooting
-
-### Common Issues
-
-1. **Port already in use**
-   ```bash
-   netstat -tlnp | grep 8811
-   # Change port if needed
-   mcpo --port 8812 -- ./start_server.sh
-   ```
-
-2. **Configuration errors**
-   ```bash
-   # Verify config file
-   cat proxmox-config/config.json
-   ```
-
-3. **Connection issues**
-   ```bash
-   # Test Proxmox connectivity
-   curl -k https://your-proxmox:8006/api2/json/version
-   ```
-
-### View Logs
-```bash
-# View service logs
-tail -f proxmox_mcp.log
-
-# Docker logs
-docker logs proxmox-mcp-api -f
-```
-
-## Deployment Status
-
-### ✅ Feature Completion: 100%
-
-- [x] VM Creation (user requirement: 1 CPU + 2GB RAM + 10GB storage) 🆕
-- [x] VM Power Management (start VPN-Server ID:101) 🆕
-- [x] VM Deletion Feature 🆕
-- [x] Container Management (LXC) 🆕
-- [x] Storage Compatibility (LVM/file-based)
-- [x] OpenAPI Integration (port 8811)
-- [x] Open WebUI Integration
-- [x] Error Handling & Validation
-- [x] Complete Documentation & Testing
-
-### Production Ready!
-
-**ProxmoxMCP Plus is now fully ready for production use!**
-
-When users say **"Can you create a VM with 1 cpu core and 2 GB ram with 10GB of storage disk"**, the AI assistant can:
-
-1. 📞 Call the `create_vm` API
-2. 🔧 Automatically select appropriate storage and format
-3. 🎯 Create VMs that match requirements
-4. 📊 Return detailed configuration information
-5. 💡 Provide next-step recommendations
+Do not treat these as planned gaps: long-lived VNC/SPICE **websocket proxy** (tickets only — D6), **full PBS product admin**, or **ungated** Ceph OSD/MON/MGR create/destroy. Gated OSD tools are shipped; MON/MGR lifecycle stays on Ceph/PVE tooling.
 
 ## Development
 
-After activating your virtual environment:
+```powershell
+.\scripts\ci-local.ps1
+```
 
-- Run tests: `pytest`
-- Format code: `black .`
-- Type checking: `mypy .`
-- Lint: `ruff .`
+After adding a tool: update `definitions.py`, README table, `.cursor/research/proxmox-api-coverage.md`, `.cursor/research/next-expansion.md` (if closing a planned row), and `tests/expected_tools.py`.
+
+## Status
+
+- [x] Formal multi-domain Proxmox API coverage (212 tools)
+- [x] Phase B + Phase D agent QOL tools
+- [x] Phase F LXC day-2 + Phase F.1 VM network/push + create wait opt-in
+- [x] Phase C light: node reboot/shutdown + cluster join (typed confirm)
+- [x] Phase C remainder: SDN write / ACME / Ceph pools / console helper / PBS storage / node net CRUD
+- [x] Gated Ceph OSD create/destroy (confirm + dry-run default)
+- [x] v1.0 security hardening, code-design audit, full test suite
+- [x] uvx `cursor-proxmox-mcp` + PyPI/GHCR release workflow
+- [x] Local + GitHub CI with coverage + design invariants
 
 ## License
 
-MIT License
+MIT
 
 ## Acknowledgments
 
-This project is built upon the excellent open-source project [ProxmoxMCP](https://github.com/RekklesNA/ProxmoxMCP-Plus) by [@RekklesNA](https://github.com/RekklesNA). Thanks to the original author for providing the foundational framework and creative inspiration! I will continue to update it specifically for usage with Cursor IDE.
-
-
-## Special Thanks
-- Thanks to [@RekklesNA](https://github.com/RekklesNA) for the enhancements
-- Thanks to [@canvrno](https://github.com/canvrno) for the excellent foundational project [ProxmoxMCP](https://github.com/canvrno/ProxmoxMCP)
-- Thanks to the Proxmox community for providing the powerful virtualization platform
-- Thanks to all contributors and users for their support
-
----
-
-**Ready to Deploy!** 🎉 Your enhanced Proxmox MCP service with OpenAPI integration is ready for production use.
+Based on [ProxmoxMCP](https://github.com/RekklesNA/ProxmoxMCP-Plus) / [canvrno/ProxmoxMCP](https://github.com/canvrno/ProxmoxMCP). Extended for Cursor IDE as a formal Proxmox VE integration.

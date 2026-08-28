@@ -1,94 +1,134 @@
 """
 Logging configuration for the Proxmox MCP server.
-
-This module handles logging setup and configuration:
-- File and console logging handlers
-- Log level management
-- Format customization
-- Handler lifecycle management
-
-The logging system supports:
-- Configurable log levels
-- File-based logging with path resolution
-- Console logging for errors
-- Custom format strings
-- Multiple handler management
 """
+from __future__ import annotations
+
 import logging
 import os
 from typing import Optional
+
 from ..config.models import LoggingConfig
+from .log_filters import RedactingFilter
+
+# Third-party loggers that drown useful MCP/tool lines when root is DEBUG.
+_NOISY_LOGGERS = (
+    "urllib3",
+    "urllib3.connectionpool",
+    "asyncio",
+    "httpcore",
+    "httpx",
+    "mcp.server.lowlevel",
+    "mcp.server.lowlevel.server",
+    "mcp.server.fastmcp",
+    "mcp.server.fastmcp.resources",
+    "paramiko",
+    "paramiko.transport",
+)
+
+
+def _env_bool(name: str) -> Optional[bool]:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return None
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def resolve_logging_config(config: LoggingConfig) -> LoggingConfig:
+    """Apply env overrides for QOL without editing config.json.
+
+    - ``PROXMOX_MCP_LOG_LEVEL`` — overrides ``logging.level``
+    - ``PROXMOX_MCP_VERBOSE=1`` — sets ``verbose=true`` (and DEBUG if still INFO)
+    - ``PROXMOX_MCP_TOOL_CALLS=0`` — disables structured tool_call audit lines
+    - ``PROXMOX_MCP_CONSOLE_LEVEL`` — overrides ``logging.console_level``
+    """
+    updates: dict = {}
+    env_level = os.environ.get("PROXMOX_MCP_LOG_LEVEL")
+    if env_level:
+        updates["level"] = env_level.strip().upper()
+
+    verbose_env = _env_bool("PROXMOX_MCP_VERBOSE")
+    if verbose_env is True:
+        updates["verbose"] = True
+
+    tool_calls_env = _env_bool("PROXMOX_MCP_TOOL_CALLS")
+    if tool_calls_env is not None:
+        updates["tool_calls"] = tool_calls_env
+
+    console_env = os.environ.get("PROXMOX_MCP_CONSOLE_LEVEL")
+    if console_env:
+        updates["console_level"] = console_env.strip().upper()
+
+    resolved = config.model_copy(update=updates) if updates else config.model_copy()
+
+    # verbose ⇒ at least DEBUG for our package loggers (file handler).
+    if resolved.verbose and resolved.level.upper() == "INFO":
+        resolved = resolved.model_copy(update={"level": "DEBUG"})
+
+    return resolved
+
 
 def setup_logging(config: LoggingConfig) -> logging.Logger:
-    """Configure and initialize logging system.
+    """Configure logging with optional file handler, console level, and redaction.
 
-    Sets up a comprehensive logging system with:
-    - File logging (if configured):
-      * Handles relative/absolute paths
-      * Uses configured log level
-      * Applies custom format
-    
-    - Console logging:
-      * Always enabled for errors
-      * Ensures critical issues are visible
-    
-    - Handler Management:
-      * Removes existing handlers
-      * Configures new handlers
-      * Sets up formatters
-    
-    Args:
-        config: Logging configuration containing:
-               - Log level (e.g., "INFO", "DEBUG")
-               - Format string
-               - Optional log file path
+    Prefer passing a config already run through ``resolve_logging_config``.
+    This function still resolves env overrides so direct callers stay correct.
 
-    Returns:
-        Configured logger instance for "proxmox-mcp"
-        with appropriate handlers and formatting
-
-    Example config:
-        {
-            "level": "INFO",
-            "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-            "file": "/path/to/log/file.log"  # Optional
-        }
+    Noisy third-party loggers stay at WARNING unless ``http_debug`` is true so
+    ``DEBUG`` / ``verbose`` stays useful for Proxmox MCP diagnostics.
     """
-    # Convert relative path to absolute
+    config = resolve_logging_config(config)
+    level_name = config.level.upper()
+    console_level_name = (config.console_level or "ERROR").upper()
+    level = getattr(logging, level_name, logging.INFO)
+    console_level = getattr(logging, console_level_name, logging.ERROR)
+
     log_file = config.file
     if log_file and not os.path.isabs(log_file):
         log_file = os.path.join(os.getcwd(), log_file)
-        
-    # Create handlers
-    handlers = []
-    
+
+    handlers: list[logging.Handler] = []
+
     if log_file:
-        file_handler = logging.FileHandler(log_file)
-        file_handler.setLevel(getattr(logging, config.level.upper()))
+        parent = os.path.dirname(log_file)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        file_handler = logging.FileHandler(log_file, encoding="utf-8")
+        file_handler.setLevel(level)
         handlers.append(file_handler)
-    
-    # Console handler for errors only
+
     console_handler = logging.StreamHandler()
-    console_handler.setLevel(logging.ERROR)
+    console_handler.setLevel(console_level)
     handlers.append(console_handler)
-    
-    # Configure formatters
+
     formatter = logging.Formatter(config.format)
+    redactor = RedactingFilter()
     for handler in handlers:
         handler.setFormatter(formatter)
-    
-    # Configure root logger
+        handler.addFilter(redactor)
+
     root_logger = logging.getLogger()
-    root_logger.setLevel(getattr(logging, config.level.upper()))
-    
-    # Remove any existing handlers
+    root_logger.setLevel(level)
+
     for handler in root_logger.handlers[:]:
         root_logger.removeHandler(handler)
-    
-    # Add new handlers
+
     for handler in handlers:
         root_logger.addHandler(handler)
-    
-    # Create and return server logger
-    logger = logging.getLogger("proxmox-mcp")
-    return logger
+
+    if config.quiet_libraries and not config.http_debug:
+        for name in _NOISY_LOGGERS:
+            logging.getLogger(name).setLevel(logging.WARNING)
+    elif config.http_debug:
+        logging.getLogger("urllib3").setLevel(logging.DEBUG)
+        logging.getLogger("urllib3.connectionpool").setLevel(logging.DEBUG)
+
+    package_logger = logging.getLogger("proxmox-mcp")
+    package_logger.info(
+        "logging configured level=%s verbose=%s tool_calls=%s console_level=%s file=%s",
+        level_name,
+        config.verbose,
+        config.tool_calls,
+        console_level_name,
+        log_file or "(none)",
+    )
+    return package_logger
